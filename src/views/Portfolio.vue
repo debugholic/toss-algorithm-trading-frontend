@@ -61,7 +61,7 @@
       <div v-if="gateState === 'unknown'" class="gate-reasons-text">{{ regime.desc || '판정 정보 없음' }}</div>
       <div v-else class="gate-markets">
         <span class="gate-chip" :class="regime.kr_buyable ? 'ok' : krExempt ? 'warn' : 'block'">
-          🇰🇷 {{ regime.kr_buyable ? `매수 활성 ${regime.kr_ratio}%` : krExempt ? `예외 전략만 ${regime.kr_exempt_ratio}%` : '매수 차단' }}
+          🇰🇷 {{ regime.kr_buyable ? `매수 활성 ${regime.kr_ratio}%` : krExempt ? `예외 전략만 최대 ${regime.kr_exempt_ratio}%` : '매수 차단' }}
         </span>
         <span class="gate-chip" :class="regime.us_buyable ? 'ok' : 'block'">
           🇺🇸 {{ regime.us_buyable ? `매수 활성 ${regime.us_ratio}%` : '매수 차단' }}
@@ -281,9 +281,11 @@ const blockReasons = computed(() => {
   if (!regime.value || gateState.value === 'unknown') return []
   const r = []
   if (!regime.value.kr_buyable) {
-    const names = (regime.value.kr_exempt || []).map(k => STRATEGY_NAMES[k] || k).join('·')
+    const ratios = regime.value.kr_exempt_ratios || {}
+    const names = (regime.value.kr_exempt || [])
+      .map(k => `${STRATEGY_NAMES[k] || k}${ratios[k] != null ? ` ${ratios[k]}%` : ''}`).join('·')
     r.push('🇰🇷 ' + (!regime.value.kr_abs_momentum ? 'KOSPI 1년 수익률 음수 — 듀얼 모멘텀 차단'
-      : krExempt.value ? `국면 게이트(KODEX200 하락 추세) — ${names}만 축소 예산으로 매수`
+      : krExempt.value ? `국면 게이트(KODEX200 하락 추세) — 예외 전략만 매수 (KR 몫 ${names})`
       : '국면 게이트(KODEX200 하락 추세)로 배분 0%'))
   }
   if (!regime.value.us_buyable) {
