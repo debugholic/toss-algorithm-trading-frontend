@@ -135,9 +135,9 @@
           <div class="list-stats">
             <span>총 {{ allPairs.length }}건</span>
             <span class="stat-sep">·</span>
-            <span class="pos">익절 {{ winCount }}건</span>
+            <span class="pos">이익 {{ winCount }}건</span>
             <span class="stat-sep">·</span>
-            <span class="neg">손절/손매도 {{ lossCount }}건</span>
+            <span class="neg">손실 {{ lossCount }}건</span>
             <span class="stat-sep">·</span>
             <span class="holding">보유 중 {{ holdingCount }}건</span>
           </div>
@@ -199,7 +199,7 @@
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
 import { fetchTrades } from '../api.js'
-import { STRATEGY_NAMES } from '../strategyNames.js'
+import { fmtStrategy, EXIT_REASONS } from '../strategyNames.js'
 
 const trades      = ref([])
 const viewMode    = ref('calendar')
@@ -216,7 +216,6 @@ const FILTERS = [
   { value: 'holding', label: '보유 중' },
 ]
 
-const STRAT_LABELS = STRATEGY_NAMES
 
 // ── BUY/SELL 짝 매칭 (FIFO) ──────────────────────────────────
 function buildPairs(allTrades) {
@@ -255,6 +254,7 @@ function buildPairs(allTrades) {
         pnl:           t.pnl,
         pnl_pct:       t.pnl_pct,
         exit_type:     t.type,
+        exit_reason:   t.reason ?? null,
         buy_count:     buys.length,
       })
 
@@ -327,29 +327,16 @@ const selectedPairs = computed(() => {
 })
 
 // ── 포맷 함수 ─────────────────────────────────────────────────
-function fmtStrategy(v) {
-  if (!v) return '-'
-  let arr
-  if (Array.isArray(v)) {
-    arr = v
-  } else if (typeof v === 'string') {
-    try { arr = JSON.parse(v) } catch { arr = [v] }
-    if (!Array.isArray(arr)) arr = [arr]
-  } else {
-    arr = [v]
-  }
-  return arr.map(x => STRAT_LABELS[x] || x).join('+')
-}
-
 function fmtPrice(price, market) {
   if (price == null) return '-'
   return market === 'US' ? '$' + fmtUsd(price) : fmt(price)
 }
 
+// 결과 칸: 왜 팔았는지(보유 기간 · 자리 양보 · 비중 맞춤 …)를 적고, 색은 손익으로 칠한다. 사유가 없는 예전 거래는 익절/손매도
 function exitLabel(p) {
   if (!p.exit_type) return '보유 중'
   if (p.exit_type === 'STOP') return '손절'
-  return (p.pnl || 0) > 0 ? '익절' : '손매도'
+  return EXIT_REASONS[p.exit_reason] ?? ((p.pnl || 0) > 0 ? '익절' : '손매도')
 }
 
 function exitClass(p) {

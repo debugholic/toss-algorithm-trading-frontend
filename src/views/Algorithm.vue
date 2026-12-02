@@ -3,7 +3,7 @@
     <h1>전략 현황</h1>
     <div v-if="loadError" class="load-error">⚠️ 불러오지 못했습니다 — {{ loadError }}</div>
     <p class="caption" v-if="cfg">
-      시장 국면(ADX+DI)에 따라 전략이 자동 선택됩니다 · 마지막 스캔: {{ lastScanDate }}
+      총자산의 절반은 지수 ETF, 절반은 개별 종목 전략 · 마지막 스캔: {{ lastScanDate }}
     </p>
 
     <div v-if="cfg" class="strategy-layout">
@@ -121,7 +121,7 @@
               </div>
             </div>
           </div>
-          <div v-if="strat.type === 'strategy'" class="metric-row">
+          <div v-if="strat.type === 'strategy' && !NO_SCAN_IDS.includes(strat.id)" class="metric-row">
             <div class="metric">
               <div class="label">마지막 스캔 발굴</div>
               <div class="value">{{ scanCounts[strat.id] ?? 0 }}종목</div>
@@ -142,8 +142,11 @@ import { fetchConfig, fetchScans, fetchStrategyStats, fetchVersionPerformance, f
 // 모든 레거시 전략이 strategies 테이블로 이동됨 — 하드코딩 불필요
 
 const perfOpen = ref(false)
+// 일봉 스캔으로 후보를 찾지 않는 전략 — '마지막 스캔 발굴' 을 보여 주면 늘 0종목이라 뺀다
+const NO_SCAN_IDS = ['trend_core', 'global_core', 'buyback', 'buyback_dip']
 const BLOCK_TITLES = {
-  gate:   ['왜 이 게이트?', '동작 흐름'],
+  rule:   ['어떻게 굴리나?', '규칙'],
+  gate:   ['왜 이 장치?', '동작 흐름'],
   filter: ['왜 이 필터?', '통과 조건'],
   ai:     ['무엇을 하나?', '일정'],
 }
@@ -326,6 +329,7 @@ h1 { font-size: 22px; font-weight: 700; margin-bottom: 6px; }
 .ver-badge.ver-v2 { background: #dbeafe; color: #1d4ed8; }
 .ver-badge.ver-v3 { background: #d1fae5; color: #059669; }
 .ver-badge.ver-v4 { background: #ede9fe; color: #6d28d9; }
+.ver-badge.ver-v5 { background: #ccfbf1; color: #0f766e; }
 .ver-badge.active { background: #1a1a2e !important; color: #fff !important; }
 .ver-name { font-size: 12px; font-weight: 600; color: #555; }
 .ver-empty { font-size: 12px; color: #bbb; padding: 4px 0; }
@@ -450,6 +454,7 @@ h1 { font-size: 22px; font-weight: 700; margin-bottom: 6px; }
   border-radius: 20px;
 }
 .badge.gate     { background: #fef3c7; color: #d97706; }
+.badge.trend    { background: #dbeafe; color: #1d4ed8; }
 .badge.trend-up { background: #fee2e2; color: #dc2626; }
 .badge.neutral  { background: #dbeafe; color: #1d4ed8; }
 .badge.sideways { background: #ede9fe; color: #7c3aed; }
@@ -485,6 +490,7 @@ h1 { font-size: 22px; font-weight: 700; margin-bottom: 6px; }
 .card-orange { background: linear-gradient(160deg, #fff7ed 0%, #fff 60%); border: 1.5px solid #fdba74; }
 .card-purple { background: linear-gradient(160deg, #f5f3ff 0%, #fff 60%); border: 1.5px solid #c4b5fd; }
 .card-teal   { background: linear-gradient(160deg, #f0fdfa 0%, #fff 60%); border: 1.5px solid #99f6e4; }
+.card-blue   { background: linear-gradient(160deg, #eff6ff 0%, #fff 60%); border: 1.5px solid #93c5fd; }
 .metric .label { font-size: 13px; color: #888; margin-bottom: 4px; }
 .metric .value { font-size: 24px; font-weight: 700; color: #1a1a2e; }
 </style>

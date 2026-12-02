@@ -6,14 +6,59 @@ function toKst(ts) {
   return kst.toISOString().slice(0, 16).replace('T', ' ')
 }
 
+// ── 운용 기록 시작 시각 ─────────────────────────────────────────
+// config(id=2).data.live_since — 새 장부로 실거래를 시작한 시각 (백엔드 kis_client.py --init-ledger 가 기록).
+// 이보다 앞선 거래·수익률·스캔·리포트(가상 매매 시절)는 화면에서 뺀다. 데이터는 지우지 않는다.
+// 값이 없으면 null → 전체 기록을 그대로 보여 준다.
+const LIVE_SINCE_TTL = 5 * 60 * 1000
+let liveSinceCache = { at: 0, promise: null }
+
+// 시간대가 없는 값('2026-12-04', '2026-12-04T09:00')은 한국 시간으로 본다 (백엔드와 같은 규칙)
+export function parseLiveSince(v) {
+  if (!v) return null
+  let str = String(v).trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) str += 'T00:00:00'
+  if (!/([zZ]|[+-]\d{2}:?\d{2})$/.test(str)) str += '+09:00'
+  const d = new Date(str)
+  return Number.isNaN(d.getTime()) ? null : d.toISOString()
+}
+
+// ISO 문자열(UTC) 또는 null. 조회에 실패하면 예외 — 조용히 전체 기록을 보여 주면 가려 둔 기록이 다시 섞여 보인다.
+export function fetchLiveSince() {
+  if (!liveSinceCache.promise || Date.now() - liveSinceCache.at > LIVE_SINCE_TTL) {
+    const promise = supabase.from('config').select('data').eq('id', 2).limit(1)
+      .then(({ data, error }) => {
+        if (error) throw error
+        return parseLiveSince(data?.[0]?.data?.live_since)
+      })
+    promise.catch(() => { if (liveSinceCache.promise === promise) liveSinceCache = { at: 0, promise: null } })
+    liveSinceCache = { at: Date.now(), promise }
+  }
+  return liveSinceCache.promise
+}
+
+// since 가 있으면 그 시각 이후 행만
+function sinceFilter(query, column, since) {
+  return since ? query.gte(column, since) : query
+}
+
+// UTC ISO → KST 날짜 'YYYY-MM-DD'
+function kstDate(iso) {
+  return new Date(new Date(iso).getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10)
+}
+
+const EMPTY_SUMMARY = { total_asset: 0, total_pnl: 0, total_pnl_pct: 0, total_eval: 0, kr_eval: 0, us_eval: 0, cash: 0, usd_rate: null }
+
 export async function fetchPortfolio() {
-  const { data, error } = await supabase
-    .from('portfolio_snapshots')
-    .select('*')
+  const since = await fetchLiveSince()
+  const { data: rows, error } = await sinceFilter(
+    supabase.from('portfolio_snapshots').select('*'), 'snapshotted_at', since)
     .order('snapshotted_at', { ascending: false })
     .limit(1)
-    .single()
   if (error) throw error
+  const data = rows?.[0]
+  // 새 장부로 시작한 뒤 첫 스냅샷이 아직 없음 — 예전 장부를 보여 주지 않고 빈 상태로
+  if (!data) return { empty: true, live_since: since, summary: { ...EMPTY_SUMMARY }, regime: null, snapshotted_at: null, positions: [] }
   const positions = (data.positions ?? []).map(p => ({
     ...p,
     market:        p.market ?? 'KR',
@@ -43,13 +88,13 @@ export async function fetchPortfolio() {
     regime: data.regime ?? null,
     snapshotted_at: data.snapshotted_at,
     positions,
+    live_since: since,
   }
 }
 
 export async function fetchTrades() {
-  const { data, error } = await supabase
-    .from('trades')
-    .select('*')
+  const since = await fetchLiveSince()
+  const { data, error } = await sinceFilter(supabase.from('trades').select('*'), 'traded_at', since)
     .order('traded_at', { ascending: true })
   if (error) throw error
   return data.map(t => ({
@@ -70,9 +115,8 @@ export async function fetchTrades() {
 }
 
 export async function fetchScans() {
-  const { data, error } = await supabase
-    .from('scan_history')
-    .select('*')
+  const since = await fetchLiveSince()
+  const { data, error } = await sinceFilter(supabase.from('scan_history').select('*'), 'scanned_at', since)
     .order('scanned_at', { ascending: false })
     .limit(40)   // 장 중 즉시 매수 기록이 섞이므로 넉넉히
   if (error) throw error
@@ -92,9 +136,18 @@ export async function fetchPending() {
 export async function fetchSnapshotHistory() {
   // daily_pnl_history RPC: 날짜별(KST) 마지막 스냅샷만 집계해 반환 (오름차순)
   // 기존 .limit(500) 방식은 오래된 500개만 가져와 차트가 초기 며칠에서 끊겼음
+  const since = await fetchLiveSince()
   const { data, error } = await supabase.rpc('daily_pnl_history')
   if (error) throw error
-  const result = (data ?? []).map(d => ({
+  let rows = data ?? []
+  if (since) {
+    // 날짜별 마지막 스냅샷이라 시작일 당일은 가려야 할 수 있다 — 장 마감(15:30 KST) 뒤에 새 장부를 시작했다면
+    // 그날의 마지막 스냅샷은 예전 장부 것일 수 있으므로 다음 날부터 그린다
+    const startDay = kstDate(since)
+    const startedAfterClose = new Date(new Date(since).getTime() + 9 * 3600 * 1000).toISOString().slice(11, 16) >= '15:30'
+    rows = rows.filter(d => (startedAfterClose ? d.snap_date > startDay : d.snap_date >= startDay))
+  }
+  const result = rows.map(d => ({
     date: d.snap_date,
     pnl_pct: Math.round(Number(d.pnl_pct) * 100) / 100,
   }))
@@ -133,12 +186,14 @@ export async function fetchStrategyMeta() {
 const LEGACY_STRATEGY_IDS = []
 
 export async function fetchStrategyStats() {
+  const since = await fetchLiveSince()
   // strategies 테이블의 모든 type='strategy' 항목 (활성+비활성) — 과거 거래 포함
   const { data: stratRows } = await supabase
     .from('strategies')
-    .select('id')
+    .select('id, is_active')
     .eq('type', 'strategy')
     .order('priority', { ascending: true })
+  const inactive = new Set((stratRows ?? []).filter(s => s.is_active === false).map(s => s.id))
 
   const stratIds = stratRows?.length
     ? stratRows.map(s => s.id)
@@ -148,9 +203,8 @@ export async function fetchStrategyStats() {
   // bb_reversal·rsi_reversal은 DB에 없는 v1 레거시 → 별도 추가
   const allIds = [...stratIds, ...LEGACY_STRATEGY_IDS]
 
-  const { data, error } = await supabase
-    .from('trades')
-    .select('strategy, action, pnl, pnl_pct')
+  const { data, error } = await sinceFilter(
+    supabase.from('trades').select('strategy, action, pnl, pnl_pct'), 'traded_at', since)
   if (error) throw error
 
   const map = {}
@@ -176,7 +230,10 @@ export async function fetchStrategyStats() {
     })
   })
 
-  return allIds.map(s => {
+  // 운용 기록 시작 뒤에는 지금 쓰지 않고 거래도 없는 전략(예전 전략)을 표에서 뺀다
+  const shown = since ? allIds.filter(s => !inactive.has(s) || map[s].trades > 0) : allIds
+
+  return shown.map(s => {
     const m = map[s]
     const hasTrades = m.trades > 0
     return {
@@ -196,9 +253,11 @@ const VERSION_FALLBACK = [
   { version: 'v2', name: '눌림목·조정구간 혼합전략',         since: '2026-05-27' },
   { version: 'v3', name: '임박 신호 전략',   since: '2026-05-28' },
   { version: 'v4', name: '골든크로스 임박 ADX 25', since: '2026-11-23' },
+  { version: 'v5', name: 'ETF 핵심 50 + 개별 종목 50', since: '2026-12-03' },
 ]
 
 export async function fetchVersionPerformance() {
+  const since = await fetchLiveSince()
   // 버전 메타데이터 — 테이블 없으면 폴백
   // 테이블 스키마는 id/activated_at 컬럼이라 프론트 필드(version/since)로 정규화
   let versions = VERSION_FALLBACK
@@ -223,9 +282,8 @@ export async function fetchVersionPerformance() {
   ;(stratMeta ?? []).forEach(s => { stratVersionMap[s.id] = s.version ?? 'v1' })
 
   // 거래 데이터 (strategy 필드는 버전 기록이 없는 거래의 대체 조회용)
-  const { data: trades, error: tErr } = await supabase
-    .from('trades')
-    .select('strategy, strategy_version, action, pnl, pnl_pct')
+  const { data: trades, error: tErr } = await sinceFilter(
+    supabase.from('trades').select('strategy, strategy_version, action, pnl, pnl_pct'), 'traded_at', since)
   if (tErr) throw tErr
 
   // 거래 시점의 버전(매수할 때 기록된 strategy_version)으로 분류 — 전략 규칙을 바꾸고 버전을 올리면
@@ -256,7 +314,12 @@ export async function fetchVersionPerformance() {
     }
   })
 
-  return versions.map(v => {
+  // 운용 기록 시작 뒤에는 그 뒤로 거래가 있는 버전과 현재(마지막) 버전만 — 예전 버전의 빈 칸을 늘어놓지 않는다
+  const shown = since
+    ? versions.filter((v, i) => i === versions.length - 1 || (map[v.version] && (map[v.version].buys || map[v.version].closed)))
+    : versions
+
+  return shown.map(v => {
     const m = map[v.version] ?? { buys: 0, closed: 0, wins: 0, pnlSum: 0, winPnl: 0, lossPnl: 0, pnlPctSum: 0 }
     return {
       version:     v.version,
@@ -274,26 +337,23 @@ export async function fetchVersionPerformance() {
   })
 }
 
-export async function fetchLatestWeeklyReport() {
-  const { data, error } = await supabase
-    .from('weekly_reports')
-    .select('*')
+// 운용 기록 시작 전에 만든 리포트(가상 매매 시절 집계)는 보여 주지 않는다 — generated_at 기준
+async function fetchLatestGenerated(table) {
+  const since = await fetchLiveSince().catch(() => undefined)
+  if (since === undefined) return null
+  const { data, error } = await sinceFilter(supabase.from(table).select('*'), 'generated_at', since)
     .order('week_start', { ascending: false })
     .limit(1)
-    .single()
   if (error) return null
-  return data
+  return data?.[0] ?? null
+}
+
+export async function fetchLatestWeeklyReport() {
+  return fetchLatestGenerated('weekly_reports')
 }
 
 export async function fetchLatestStrategyEvaluation() {
-  const { data, error } = await supabase
-    .from('strategy_evaluations')
-    .select('*')
-    .order('week_start', { ascending: false })
-    .limit(1)
-    .single()
-  if (error) return null
-  return data
+  return fetchLatestGenerated('strategy_evaluations')
 }
 
 export async function fetchConfig() {
@@ -308,12 +368,11 @@ export async function fetchConfig() {
 
 // 장 마감 감시 리포트 — 시장별 최신 1건
 export async function fetchAiMonitors() {
+  const since = await fetchLiveSince()
   const out = {}
   for (const kind of ['monitor_kr', 'monitor_us']) {
-    const { data, error } = await supabase
-      .from('ai_reports')
-      .select('kind, created_at, status, data')
-      .eq('kind', kind)
+    const { data, error } = await sinceFilter(
+      supabase.from('ai_reports').select('kind, created_at, status, data').eq('kind', kind), 'created_at', since)
       .order('created_at', { ascending: false })
       .limit(1)
     if (error) throw error

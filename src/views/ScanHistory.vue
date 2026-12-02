@@ -2,11 +2,12 @@
   <div>
     <h1>스캔 이력</h1>
     <p class="caption">
-      <span v-if="market === 'KR'">매일 15:35 KST 자동 스캔 · 장 중 30분마다 즉시 매수 스캔</span>
-      <span v-else>매일 06:05 KST 자동 스캔 · 장 중 30분마다 즉시 매수 스캔</span>
+      <span v-if="market === 'KR'">매일 15:35 KST 전 종목 스캔 · 자사주 매입 공시는 장 마감 뒤 30분마다 확인 · 매수는 다음 거래일</span>
+      <span v-else>매일 06:05 KST 자동 스캔</span>
     </p>
 
-    <div class="tabs">
+    <!-- v5 는 미국 개별 종목을 사지 않는다 — 미국 쪽 기록이나 대기 주문이 있을 때만 탭을 보여 준다 -->
+    <div v-if="hasUsData" class="tabs">
       <button :class="['tab', { active: market === 'KR' }]" @click="market = 'KR'">
         🇰🇷 한국장
         <span v-if="krPendingCount" class="tab-badge">{{ krPendingCount }}</span>
@@ -19,7 +20,7 @@
 
     <div v-if="filteredPending.length" class="section pending-section">
       <button class="pending-header" @click="pendingOpen = !pendingOpen">
-        <h2>⏳ 내일 매수 대기 중 ({{ filteredPending.length }}종목)</h2>
+        <h2>⏳ 매수 대기 중 ({{ filteredPending.length }}종목)</h2>
         <span class="chevron">{{ pendingOpen ? '▲' : '▼' }}</span>
       </button>
       <div v-if="!pendingOpen" class="pending-chips">
@@ -83,7 +84,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { fetchScans, fetchPending } from '../api.js'
-import { STRATEGY_NAMES } from '../strategyNames.js'
+import { fmtStrategy } from '../strategyNames.js'
 
 const scans = ref([])
 const pending = ref({})
@@ -110,12 +111,6 @@ function fmtPrice(price) {
   return Number(price).toLocaleString()
 }
 
-const STRAT_LABELS = STRATEGY_NAMES
-function fmtStrategy(v) {
-  if (!v) return '-'
-  const arr = Array.isArray(v) ? v : ((() => { try { const p = JSON.parse(v); return Array.isArray(p) ? p : [v] } catch { return [v] } })())
-  return arr.map(x => STRAT_LABELS[x] || x).join('+')
-}
 
 const isIntraday = entry => (entry.regime ?? '').includes('장중')
 
@@ -155,6 +150,8 @@ const krPendingCount = computed(() =>
 const usPendingCount = computed(() =>
   Object.keys(pending.value).filter(c => !isKR(c)).length
 )
+
+const hasUsData = computed(() => usPendingCount.value > 0 || scans.value.some(entry => entryMarket(entry) === 'US'))
 
 const sortedScans = computed(() =>
   scans.value.filter(entry => entryMarket(entry) === market.value)

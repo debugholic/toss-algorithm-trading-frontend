@@ -8,6 +8,7 @@
             {{ fmtKst(snapshotAt) }} 기준 · {{ fmtAge(snapshotAgeMin) }}
           </span>
           <span v-if="botVersion"> · 봇 버전 {{ botVersion }}</span>
+          <span v-if="liveSince" title="이 날짜 전의 기록(가상 매매)은 화면에서 뺍니다"> · 기록 시작 {{ kstDay(liveSince) }}</span>
         </div>
       </div>
       <RouterLink to="/report" class="report-btn">주간 리포트</RouterLink>
@@ -53,7 +54,22 @@
     </div>
 
     <!-- 매수 게이트 현황 (듀얼 모멘텀 + 국면 배분) -->
-    <div v-if="regime" class="gate-banner" :class="gateClass">
+    <!-- v5: 전략마다 게이트가 다르다 (백엔드 스냅샷에 strategy_gates 가 있으면 이쪽) -->
+    <div v-if="regime && isV5" class="gate-banner" :class="'gate-' + v5Gate.level">
+      <div class="gate-main">
+        <span class="gate-icon">{{ v5Gate.icon }}</span>
+        <span class="gate-title">{{ v5Gate.title }}</span>
+      </div>
+      <div class="gate-markets">
+        <span v-for="c in v5Gate.chips" :key="c.label" class="gate-chip" :class="c.cls">{{ c.label }}</span>
+      </div>
+      <ul v-if="v5Gate.reasons.length" class="gate-reasons">
+        <li v-for="(r, i) in v5Gate.reasons" :key="i">{{ r }}</li>
+      </ul>
+    </div>
+
+    <!-- v4 이전 스냅샷: 시장별 듀얼 모멘텀 + 국면 배분 -->
+    <div v-else-if="regime" class="gate-banner" :class="gateClass">
       <div class="gate-main">
         <span class="gate-icon">{{ gateIcon }}</span>
         <span class="gate-title">{{ gateTitle }}</span>
@@ -74,6 +90,7 @@
     </div>
 
     <div v-if="loading" class="empty">불러오는 중...</div>
+    <div v-else-if="emptyLedger" class="empty">새 장부로 시작했습니다 — 첫 기록을 기다리는 중입니다 (장 중 5분마다 저장)</div>
     <template v-else-if="hasData">
       <!-- 수익률 추이 차트 -->
       <div class="section chart-section" v-if="chartData">
@@ -101,7 +118,11 @@
         <div class="metric">
           <div class="label">평가금액</div>
           <div class="value">{{ fmt(s.total_eval) }}원</div>
-          <div class="sub-row">
+          <div v-if="v5Layout" class="sub-row">
+            <span class="sub">핵심 {{ fmt(coreEval) }}</span>
+            <span class="sub">개별 {{ fmt(satelliteEval) }}</span>
+          </div>
+          <div v-else class="sub-row">
             <span class="sub">🇰🇷 {{ fmt(s.kr_eval) }}</span>
             <span class="sub">🇺🇸 {{ fmt(s.us_eval) }}</span>
           </div>
@@ -112,71 +133,38 @@
         </div>
       </div>
 
-      <!-- 국내 주식 섹션 -->
-      <div class="section">
-        <h2>🇰🇷 국내 주식</h2>
-        <div v-if="!krPositions.length" class="empty">보유 종목 없음</div>
-        <table v-else>
-          <thead>
-            <tr>
-              <th>종목명</th><th>손익</th><th>평가금액</th><th>수익률</th>
-            </tr>
-          </thead>
-          <tbody>
-            <template v-for="p in krPositions" :key="p.code">
-              <tr class="summary-row" :class="{ expanded: isExpanded(p.code) }" @click="toggle(p.code)">
-                <td class="name-col">{{ p.name }}</td>
-                <td :class="p.pnl >= 0 ? 'pos' : 'neg'">{{ p.pnl >= 0 ? '+' : '' }}{{ fmt(p.pnl) }}</td>
-                <td>{{ fmt(p.eval_amount) }}</td>
-                <td :class="p.pnl_pct >= 0 ? 'pos' : 'neg'">{{ p.pnl_pct >= 0 ? '+' : '' }}{{ p.pnl_pct.toFixed(2) }}%</td>
-              </tr>
-              <tr v-if="isExpanded(p.code)" class="detail-row">
-                <td colspan="4">
-                  <div class="detail-grid">
-                    <div class="detail-item"><span class="dl">수량</span>{{ p.shares }}</div>
-                    <div class="detail-item"><span class="dl">평균단가</span>{{ fmt(p.avg_price) }}</div>
-                    <div class="detail-item"><span class="dl">현재가</span>{{ fmt(p.current_price) }}</div>
-                    <div class="detail-item"><span class="dl">최고수익</span><span class="peak">{{ p.peak_pnl_pct > 0 ? p.peak_pnl_pct.toFixed(1) + '%' : '-' }}</span></div>
-                    <div class="detail-item"><span class="dl">매수일</span>{{ p.buy_date }}</div>
-                    <div class="detail-item"><span class="dl">전략</span>{{ fmtStrategy(p.strategy) }}</div>
-                  </div>
-                </td>
-              </tr>
-            </template>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- 해외 주식 섹션 -->
-      <div class="section">
+      <!-- 보유 종목 — v5 는 핵심(지수 ETF) / 개별 종목, 예전 장부는 국내 / 해외 -->
+      <div v-for="sec in positionSections" :key="sec.key" class="section">
         <h2>
-          🇺🇸 해외 주식
-          <span v-if="s.usd_rate" class="exchange-rate">USD/KRW {{ s.usd_rate.toLocaleString() }}원</span>
+          {{ sec.title }}
+          <span v-if="sec.badge" class="exchange-rate">{{ sec.badge }}</span>
         </h2>
-        <div v-if="!usPositions.length" class="empty">보유 종목 없음</div>
-        <table v-else class="us-table">
+        <div v-if="!sec.positions.length" class="empty">{{ sec.empty }}</div>
+        <table v-else :class="{ 'us-table': sec.usd }">
           <thead>
             <tr>
               <th>종목명</th><th>손익</th><th>평가금액</th><th>수익률</th>
             </tr>
           </thead>
           <tbody>
-            <template v-for="p in usPositions" :key="p.code">
+            <template v-for="p in sec.positions" :key="p.code">
               <tr class="summary-row" :class="{ expanded: isExpanded(p.code) }" @click="toggle(p.code)">
                 <td class="name-col">{{ p.name }}</td>
                 <td :class="p.pnl >= 0 ? 'pos' : 'neg'">{{ p.pnl >= 0 ? '+' : '' }}{{ fmt(p.pnl) }}</td>
-                <td>{{ fmt(p.eval_amount) }}원</td>
+                <td>{{ fmt(p.eval_amount) }}{{ sec.usd ? '원' : '' }}</td>
                 <td :class="p.pnl_pct >= 0 ? 'pos' : 'neg'">{{ p.pnl_pct >= 0 ? '+' : '' }}{{ p.pnl_pct.toFixed(2) }}%</td>
               </tr>
               <tr v-if="isExpanded(p.code)" class="detail-row">
                 <td colspan="4">
                   <div class="detail-grid">
                     <div class="detail-item"><span class="dl">수량</span>{{ p.shares }}</div>
-                    <div class="detail-item"><span class="dl">평균단가</span>${{ fmtUsd(p.avg_price) }}</div>
-                    <div class="detail-item"><span class="dl">현재가</span>${{ fmtUsd(p.current_price) }}</div>
-                    <div class="detail-item"><span class="dl">최고수익</span><span class="peak">{{ p.peak_pnl_pct > 0 ? p.peak_pnl_pct.toFixed(1) + '%' : '-' }}</span></div>
+                    <div class="detail-item"><span class="dl">평균단가</span>{{ sec.usd ? '$' + fmtUsd(p.avg_price) : fmt(p.avg_price) }}</div>
+                    <div class="detail-item"><span class="dl">현재가</span>{{ sec.usd ? '$' + fmtUsd(p.current_price) : fmt(p.current_price) }}</div>
                     <div class="detail-item"><span class="dl">매수일</span>{{ p.buy_date }}</div>
                     <div class="detail-item"><span class="dl">전략</span>{{ fmtStrategy(p.strategy) }}</div>
+                    <!-- 청산 규칙이 정해진 전략은 규칙을, 예전 전략(트레일링)은 최고 수익을 보여 준다 -->
+                    <div v-if="exitRuleText(p.strategy)" class="detail-item"><span class="dl">매도</span>{{ exitRuleText(p.strategy) }}</div>
+                    <div v-else class="detail-item"><span class="dl">최고수익</span><span class="peak">{{ p.peak_pnl_pct > 0 ? p.peak_pnl_pct.toFixed(1) + '%' : '-' }}</span></div>
                   </div>
                 </td>
               </tr>
@@ -209,7 +197,7 @@ import {
   LineElement, Tooltip, Filler
 } from 'chart.js'
 import { fetchPortfolio, fetchSnapshotHistory, fetchConfig, fetchAiMonitors } from '../api.js'
-import { STRATEGY_NAMES } from '../strategyNames.js'
+import { STRATEGY_NAMES, fmtStrategy, isCoreStrategy, exitRuleText } from '../strategyNames.js'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler)
 
@@ -218,6 +206,8 @@ const hasData = ref(false)
 const loadError = ref('')
 const configError = ref(false)
 const snapshotAt = ref(null)
+const liveSince = ref(null)       // 운용 기록 시작 시각 — 그 전 기록은 api.js 에서 걸러진다
+const emptyLedger = ref(false)    // 새 장부로 시작한 뒤 아직 스냅샷이 없음
 const cfgData = ref(null)
 const diagOpen = ref(false)
 const now = ref(Date.now())
@@ -277,6 +267,45 @@ const gateTitle = computed(() => ({
   partial: '매수 게이트: 일부 제한',
   none:    '매수 게이트: 매수 활성',
 }[gateState.value] ?? ''))
+// ── v5 매수 게이트 ─────────────────────────────────────────
+// 핵심(ETF 50%)과 개별 종목 전략이 각자 다른 조건으로 산다. 시장 전체를 막는 게이트는 없고,
+// 신규 매수를 통째로 막는 것은 안전장치(비상 정지·손실 한도·초기 운용 한도)뿐이다.
+const isV5 = computed(() => !!regime.value?.strategy_gates)
+const v5Gate = computed(() => {
+  const r = regime.value ?? {}
+  const g = r.strategy_gates ?? {}
+  const safety = r.safety ?? null
+  const trendOn = r.trend_core?.on
+  const chips = [
+    { label: `🇺🇸 미국 지수 보유 ${r.global_core?.ratio ?? 25}%`, cls: 'ok' },
+    { label: trendOn === true ? `📈 지수 추세 추종 보유 ${r.trend_core?.ratio ?? 25}%` : trendOn === false ? '📈 지수 추세 추종 현금 대기' : '📈 지수 추세 추종 판단 불가',
+      cls: trendOn === true ? 'ok' : trendOn === false ? 'cash' : 'warn' },
+    { label: `💰 ${STRATEGY_NAMES.buyback} 매수 활성`, cls: g.buyback === false ? 'block' : 'ok' },
+    { label: `${STRATEGY_NAMES.ma_pullback} ${g.ma_pullback ? '매수 활성' : '보류'}`, cls: g.ma_pullback ? 'ok' : 'block' },
+    { label: `${STRATEGY_NAMES.rsi_bb_combo} 신호 30건 이상인 날만`, cls: 'cash' },
+  ]
+  const reasons = []
+  if (trendOn === false) reasons.push('지수 추세 추종: KODEX 200 지난달 말 종가가 6개월 평균 아래 — 다음 달 초에 다시 판단')
+  if (!g.ma_pullback) reasons.push(`${STRATEGY_NAMES.ma_pullback}: KOSPI가 120일선 아래 — 올라설 때까지 보류`)
+
+  // 안전장치 — 스냅샷에 없으면(예전 백엔드) 표시하지 않는다
+  const block = safety?.block ?? (safety?.halt ? `비상 정지${safety.halt_reason ? ' — ' + safety.halt_reason : ''}` : null)
+  if (block) {
+    const ramp = block.startsWith('초기 운용 한도')
+    reasons.unshift(block)
+    return ramp
+      ? { level: 'warn', icon: '⏸️', title: '신규 매수: 오늘 한도 도달 (초기 운용 한도)', chips, reasons }
+      : { level: 'danger', icon: '🛑', title: '신규 매수 정지 — 손절·매도는 계속 동작', chips, reasons }
+  }
+  if (safety && safety.halt_known === false) {
+    reasons.unshift('비상 정지 상태를 확인하지 못했습니다 — 확인될 때까지 신규 매수 보류')
+    return { level: 'warn-unknown', icon: '❔', title: '신규 매수: 안전장치 상태 확인 불가', chips, reasons }
+  }
+  return !g.ma_pullback
+    ? { level: 'warn', icon: '⚠️', title: '매수 게이트: 일부 전략 보류', chips, reasons }
+    : { level: 'ok', icon: '✅', title: '매수 게이트: 매수 활성', chips, reasons }
+})
+
 const blockReasons = computed(() => {
   if (!regime.value || gateState.value === 'unknown') return []
   const r = []
@@ -326,6 +355,11 @@ const loopFailures = computed(() => {
   return out
 })
 
+// UTC ISO → KST 날짜 'YYYY-MM-DD'
+function kstDay(ts) {
+  return ts ? new Date(new Date(ts).getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10) : '-'
+}
+
 function fmtKst(ts) {
   if (!ts) return '-'
   const k = new Date(new Date(ts).getTime() + 9 * 3600 * 1000).toISOString()
@@ -362,20 +396,33 @@ const chartOptions = {
 const krPositions = computed(() => positions.value.filter(p => p.market !== 'US'))
 const usPositions = computed(() => positions.value.filter(p => p.market === 'US'))
 
-const labels = STRATEGY_NAMES
-const fmtStrategy = v => {
-  if (!v) return '-'
-  let arr
-  if (Array.isArray(v)) {
-    arr = v
-  } else if (typeof v === 'string') {
-    try { arr = JSON.parse(v) } catch { arr = [v] }
-    if (!Array.isArray(arr)) arr = [arr]
-  } else {
-    arr = [v]
+// v5 화면 구성: 스냅샷에 전략별 게이트가 있거나 핵심 ETF 를 들고 있으면 핵심/개별로 나눠 보여 준다
+const SATELLITE_MAX = 10   // 백엔드 MAX_POSITIONS_PER_MARKET
+const corePositions      = computed(() => krPositions.value.filter(p => isCoreStrategy(p.strategy)))
+const satellitePositions = computed(() => krPositions.value.filter(p => !isCoreStrategy(p.strategy)))
+const sumEval = list => list.reduce((sum, p) => sum + (p.eval_amount ?? 0), 0)
+const coreEval      = computed(() => sumEval(corePositions.value))
+const satelliteEval = computed(() => sumEval(satellitePositions.value))
+const v5Layout = computed(() => isV5.value || corePositions.value.length > 0)
+const pctOfTotal = v => (s.value.total_asset > 0 ? Math.round(v / s.value.total_asset * 100) : 0)
+const positionSections = computed(() => {
+  const us = { key: 'us', title: '🇺🇸 해외 주식', positions: usPositions.value, usd: true, empty: '보유 종목 없음',
+               badge: s.value.usd_rate ? `USD/KRW ${s.value.usd_rate.toLocaleString()}원` : '' }
+  if (!v5Layout.value) {
+    return [{ key: 'kr', title: '🇰🇷 국내 주식', positions: krPositions.value, empty: '보유 종목 없음' }, us]
   }
-  return arr.map(x => labels[x] || x).join('+')
-}
+  const out = [
+    { key: 'core', title: '🧱 핵심 · 지수 ETF', positions: corePositions.value,
+      // 추세가 꺼진 달에는 지수 추세 추종 몫(25%)을 현금으로 두므로 목표가 절반이 된다
+      badge: `총자산의 ${pctOfTotal(coreEval.value)}% · 목표 ${regime.value?.trend_core?.on === false ? 25 : 50}%`,
+      empty: regime.value?.trend_core?.on === false ? '아직 매수 전 (지수 추세 추종은 추세가 꺼져 현금 대기)' : '아직 매수 전' },
+    { key: 'sat', title: '🎯 개별 종목', positions: satellitePositions.value,
+      badge: `${satellitePositions.value.length}/${SATELLITE_MAX}종목 · 총자산의 ${pctOfTotal(satelliteEval.value)}%`, empty: '보유 종목 없음' },
+  ]
+  if (usPositions.value.length) out.push(us)   // v5 는 미국 개별 종목을 사지 않는다 — 남아 있을 때만 보여 준다
+  return out
+})
+
 const fmt = n => {
   const rounded = Math.round(n)
   const abs = Math.abs(rounded)
@@ -400,9 +447,12 @@ async function load() {
     cfgData.value = cfg
     heartbeats.value = cfg ? { kr: cfg.heartbeat_kr, us: cfg.heartbeat_us } : null
     positions.value = data.positions
+    liveSince.value = data.live_since ?? null
+    emptyLedger.value = !!data.empty
     hasData.value = true
     loadError.value = ''
 
+    if (history.length <= 1) chartData.value = null
     if (history.length > 1) {
       const isProfit = history[history.length - 1].pnl_pct >= 0
       const color = isProfit ? '#dc2626' : '#2563eb'

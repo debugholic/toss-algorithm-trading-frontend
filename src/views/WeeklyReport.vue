@@ -197,7 +197,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { fetchLatestWeeklyReport, fetchLatestStrategyEvaluation } from '../api.js'
-import { STRATEGY_NAMES } from '../strategyNames.js'
+import { STRATEGY_NAMES, fmtStrategy } from '../strategyNames.js'
 
 const loading  = ref(true)
 const report   = ref(null)
@@ -215,11 +215,6 @@ const LABELS = STRATEGY_NAMES
 function stratLabel(sid) {
   if (!sid) return '-'
   return LABELS[sid] ?? sid
-}
-
-function fmtStrategy(v) {
-  if (!v) return '-'
-  return (Array.isArray(v) ? v : [v]).map(x => LABELS[x] || x).join('+')
 }
 
 function fmt(n) {
