@@ -108,6 +108,7 @@
           <div class="sub" :class="s.total_pnl >= 0 ? 'pos' : 'neg'">
             {{ s.total_pnl >= 0 ? '+' : '' }}{{ fmt(s.total_pnl) }}원
           </div>
+          <div v-if="principal" class="sub" title="수익률의 기준 금액 — 입금·출금을 감지하면 자동으로 조정됩니다">원금 {{ fmt(principal) }}원</div>
         </div>
         <div class="metric">
           <div class="label">수익률</div>
@@ -173,6 +174,21 @@
         </table>
       </div>
 
+      <!-- 봇이 감지해 원금에 반영한 입금·출금 -->
+      <div v-if="cashFlows.length" class="section">
+        <h2>입출금 내역 <span class="exchange-rate">원금에 반영된 것</span></h2>
+        <table>
+          <thead><tr><th>일시</th><th>금액</th><th>반영 뒤 원금</th></tr></thead>
+          <tbody>
+            <tr v-for="(f, i) in cashFlows" :key="i">
+              <td class="name-col">{{ fmtKst(f.at) }}</td>
+              <td :class="f.amount >= 0 ? 'pos' : 'neg'">{{ f.amount >= 0 ? '입금 +' : '출금 ' }}{{ fmt(f.amount) }}</td>
+              <td>{{ fmt(f.principal) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
       <!-- 원격 진단에 쌓인 최근 경고·오류 -->
       <div v-if="diagErrors.length" class="section">
         <button class="diag-toggle" @click="diagOpen = !diagOpen">
@@ -208,6 +224,8 @@ const configError = ref(false)
 const snapshotAt = ref(null)
 const liveSince = ref(null)       // 운용 기록 시작 시각 — 그 전 기록은 api.js 에서 걸러진다
 const emptyLedger = ref(false)    // 새 장부로 시작한 뒤 아직 스냅샷이 없음
+const principal = ref(null)       // 수익률 기준 원금 (봇이 입출금을 반영해 관리) — 값이 없으면 표시하지 않음
+const cashFlows = ref([])         // 원금에 반영된 입금·출금, 최신순
 const cfgData = ref(null)
 const diagOpen = ref(false)
 const now = ref(Date.now())
@@ -448,6 +466,8 @@ async function load() {
     heartbeats.value = cfg ? { kr: cfg.heartbeat_kr, us: cfg.heartbeat_us } : null
     positions.value = data.positions
     liveSince.value = data.live_since ?? null
+    principal.value = data.principal ?? null
+    cashFlows.value = data.cash_flows ?? []
     emptyLedger.value = !!data.empty
     hasData.value = true
     loadError.value = ''

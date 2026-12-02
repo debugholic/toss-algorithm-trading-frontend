@@ -23,18 +23,24 @@ export function parseLiveSince(v) {
   return Number.isNaN(d.getTime()) ? null : d.toISOString()
 }
 
-// ISO 문자열(UTC) 또는 null. 조회에 실패하면 예외 — 조용히 전체 기록을 보여 주면 가려 둔 기록이 다시 섞여 보인다.
-export function fetchLiveSince() {
+// 운영 제어값 — config(id=2).data: live_since · trading_halt · principal(원금) · cash_flows(입출금 내역). 행이 없으면 {}
+// 조회에 실패하면 예외 — 조용히 전체 기록을 보여 주면 가려 둔 기록이 다시 섞여 보인다.
+export function fetchControl() {
   if (!liveSinceCache.promise || Date.now() - liveSinceCache.at > LIVE_SINCE_TTL) {
     const promise = supabase.from('config').select('data').eq('id', 2).limit(1)
       .then(({ data, error }) => {
         if (error) throw error
-        return parseLiveSince(data?.[0]?.data?.live_since)
+        return data?.[0]?.data ?? {}
       })
     promise.catch(() => { if (liveSinceCache.promise === promise) liveSinceCache = { at: 0, promise: null } })
     liveSinceCache = { at: Date.now(), promise }
   }
   return liveSinceCache.promise
+}
+
+// ISO 문자열(UTC) 또는 null
+export function fetchLiveSince() {
+  return fetchControl().then(c => parseLiveSince(c.live_since))
 }
 
 // since 가 있으면 그 시각 이후 행만
@@ -49,8 +55,18 @@ function kstDate(iso) {
 
 const EMPTY_SUMMARY = { total_asset: 0, total_pnl: 0, total_pnl_pct: 0, total_eval: 0, kr_eval: 0, us_eval: 0, cash: 0, usd_rate: null }
 
+// 원금과 입출금 내역 — 봇이 계좌 입금·출금을 감지해 원금에 반영한 기록(applied)만. 값이 없으면 principal 은 null
+function capitalOf(control) {
+  const principal = Number(control.principal)
+  return {
+    principal: Number.isFinite(principal) && principal > 0 ? principal : null,
+    cash_flows: (control.cash_flows ?? []).filter(f => f.applied === true).slice().reverse(),
+  }
+}
+
 export async function fetchPortfolio() {
-  const since = await fetchLiveSince()
+  const control = await fetchControl()
+  const since = parseLiveSince(control.live_since)
   const { data: rows, error } = await sinceFilter(
     supabase.from('portfolio_snapshots').select('*'), 'snapshotted_at', since)
     .order('snapshotted_at', { ascending: false })
@@ -58,7 +74,7 @@ export async function fetchPortfolio() {
   if (error) throw error
   const data = rows?.[0]
   // 새 장부로 시작한 뒤 첫 스냅샷이 아직 없음 — 예전 장부를 보여 주지 않고 빈 상태로
-  if (!data) return { empty: true, live_since: since, summary: { ...EMPTY_SUMMARY }, regime: null, snapshotted_at: null, positions: [] }
+  if (!data) return { empty: true, live_since: since, ...capitalOf(control), summary: { ...EMPTY_SUMMARY }, regime: null, snapshotted_at: null, positions: [] }
   const positions = (data.positions ?? []).map(p => ({
     ...p,
     market:        p.market ?? 'KR',
@@ -89,6 +105,7 @@ export async function fetchPortfolio() {
     snapshotted_at: data.snapshotted_at,
     positions,
     live_since: since,
+    ...capitalOf(control),
   }
 }
 
