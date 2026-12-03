@@ -117,7 +117,7 @@
             <div class="metric">
               <div class="label">마지막 실행</div>
               <div class="value ai-runs">
-                <span v-for="j in AI_JOBS" :key="j.key">{{ j.label }} {{ cfg.ai_last_run?.[j.key]?.slice(5) ?? '-' }}</span>
+                <span v-for="j in aiJobs" :key="j.key">{{ j.label }} {{ cfg.ai_last_run?.[j.key]?.slice(5) ?? '-' }}</span>
               </div>
             </div>
           </div>
@@ -155,6 +155,13 @@ const AI_JOBS = [
   { key: 'label_outcomes', label: '결과 기록' }, { key: 'weekly', label: '주간' },
 ]
 const cfg = ref(null)
+// 미국장 감시는 미국장에서 매매할 때만 돈다 — 사흘 넘게 실행 기록이 없으면 쉬는 중이므로 표시하지 않는다
+const aiJobs = computed(() => AI_JOBS.filter(j => {
+  if (j.key !== 'monitor_us') return true
+  const last = cfg.value?.ai_last_run?.monitor_us
+  const at = last ? new Date(String(last).replace(' ', 'T') + '+09:00').getTime() : NaN
+  return Number.isFinite(at) && Date.now() - at < 3 * 24 * 3600 * 1000
+}))
 const gridRef = ref(null)
 
 function setupInfiniteCarousel() {
