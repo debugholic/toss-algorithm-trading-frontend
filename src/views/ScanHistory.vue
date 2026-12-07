@@ -6,7 +6,7 @@
       <span v-else>매일 06:05 KST 자동 스캔</span>
     </p>
 
-    <!-- v5 는 미국 개별 종목을 사지 않는다 — 미국 쪽 기록이나 대기 주문이 있을 때만 탭을 보여 준다 -->
+    <!-- v5 는 미국 개별 종목을 사지 않는다 — 사흘 안의 미국 스캔이나 미국 대기 주문이 있을 때만 탭을 보여 준다 -->
     <div v-if="hasUsData" class="tabs">
       <button :class="['tab', { active: market === 'KR' }]" @click="market = 'KR'">
         🇰🇷 한국장
@@ -151,7 +151,10 @@ const usPendingCount = computed(() =>
   Object.keys(pending.value).filter(c => !isKR(c)).length
 )
 
-const hasUsData = computed(() => usPendingCount.value > 0 || scans.value.some(entry => entryMarket(entry) === 'US'))
+// 미국장 루프는 할 일이 없으면 쉰다 — 사흘 안에 미국 스캔이 없으면 옛 기록이 남아 있어도 탭을 숨긴다 (알고리즘 화면 미국장 감시와 같은 기준)
+const US_RECENT_MS = 3 * 24 * 3600 * 1000
+const hasUsData = computed(() => usPendingCount.value > 0 || scans.value.some(entry =>
+  entryMarket(entry) === 'US' && Date.now() - new Date(entry.scanned_at).getTime() < US_RECENT_MS))
 
 const sortedScans = computed(() =>
   scans.value.filter(entry => entryMarket(entry) === market.value)
