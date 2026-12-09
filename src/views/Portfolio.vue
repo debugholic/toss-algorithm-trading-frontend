@@ -310,6 +310,14 @@ const v5Gate = computed(() => {
   const block = safety?.block ?? (safety?.halt ? `비상 정지${safety.halt_reason ? ' — ' + safety.halt_reason : ''}` : null)
   if (block) {
     const ramp = block.startsWith('초기 운용 한도')
+    // 초기 운용 한도는 그날(KST) 건수다 — 스냅샷이 오늘 것이 아니면 '오늘 한도 도달'이 아니다.
+    // 봇은 20:00 뒤~다음 날 장 시작 전 스냅샷을 남기지 않아, 아침에 전날 밤 값이 오늘 일처럼 보였다 (2026-12-09)
+    const snapDay = kstDay(snapshotAt.value)
+    if (ramp && snapshotAt.value && snapDay !== kstDay(now.value)) {
+      const d = snapDay.slice(5).replace('-', '/')
+      reasons.unshift(`${block.replace('오늘', d)} — 날짜가 바뀌어 오늘은 0건부터 다시 셉니다`)
+      return { level: 'warn-unknown', icon: '🕘', title: `신규 매수 한도: ${d} 기준 기록 — 오늘 첫 기록을 기다리는 중`, chips, reasons }
+    }
     reasons.unshift(block)
     return ramp
       ? { level: 'warn', icon: '⏸️', title: '신규 매수: 오늘 한도 도달 (초기 운용 한도)', chips, reasons }
