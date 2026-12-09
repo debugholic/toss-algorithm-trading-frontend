@@ -413,7 +413,7 @@ const chartOptions = {
     y: {
       grace: '10%',
       grid: { color: '#f0f0f0' },
-      ticks: { font: { size: 11 }, color: '#aaa', callback: v => `${v >= 0 ? '+' : ''}${v}%` },
+      ticks: { font: { size: 11 }, color: '#aaa', callback: v => `${v > 0 ? '+' : ''}${Number(v.toFixed(2))}%` },   // 눈금 간격 0.2 같은 소수 누적 오차(1.4000000000000001)를 자른다
       border: { display: false },
     }
   }
