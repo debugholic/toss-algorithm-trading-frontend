@@ -1,4 +1,6 @@
 import { supabase } from './supabase.js'
+import { CORE_STRATEGY_IDS } from './strategyNames.js'
+import { monthsBetween, monthStartIso, nextMonth, kstMonth, monthlyResults, monthlyRow } from './coreMonthly.js'
 
 // timestamptz(UTC) → 'YYYY-MM-DD HH:MM' KST
 function toKst(ts) {
@@ -198,6 +200,29 @@ export async function fetchStrategyMeta() {
   return data ?? []
 }
 
+// 핵심(지수 ETF) 전략의 달별 성과 — 한 달을 '월초에 사서 월말에 판' 거래 한 건으로 센다 (coreMonthly.js)
+// 스냅샷은 운용 시작 뒤 첫 장과 달마다 마지막 장만 가져온다
+async function fetchCoreMonthlyRows(since, trades) {
+  if (!since) return {}
+  const now = new Date().toISOString()
+  const months = monthsBetween(since, now)
+  const one = q => q.select('snapshotted_at, positions').limit(1).then(({ data, error }) => {
+    if (error) throw error
+    return data?.[0] ?? null
+  })
+  const [startSnap, ...endSnaps] = await Promise.all([
+    one(supabase.from('portfolio_snapshots').gte('snapshotted_at', since).order('snapshotted_at', { ascending: true })),
+    ...months.map(m => one(supabase.from('portfolio_snapshots')
+      .gte('snapshotted_at', since).lt('snapshotted_at', monthStartIso(nextMonth(m)))
+      .order('snapshotted_at', { ascending: false }))),
+  ])
+  const rows = {}
+  CORE_STRATEGY_IDS.forEach(sid => {
+    rows[sid] = monthlyRow(sid, monthlyResults(months, startSnap, endSnaps, trades, sid, kstMonth(now)))
+  })
+  return rows
+}
+
 // 과거 거래가 있었으나 strategies 테이블에 없는 완전 레거시 ID
 // rsi_reversal·ma_cross 는 DB에 있으므로 fetchStrategyStats 가 자동 포함
 const LEGACY_STRATEGY_IDS = []
@@ -221,8 +246,10 @@ export async function fetchStrategyStats() {
   const allIds = [...stratIds, ...LEGACY_STRATEGY_IDS]
 
   const { data, error } = await sinceFilter(
-    supabase.from('trades').select('strategy, action, pnl, pnl_pct'), 'traded_at', since)
+    supabase.from('trades').select('traded_at, strategy, action, amount, pnl, pnl_pct'), 'traded_at', since)
   if (error) throw error
+  // 달별 성과를 못 가져와도 나머지 표는 보여 준다 (핵심 줄은 청산 기준으로 남는다)
+  const coreRows = await fetchCoreMonthlyRows(since, data).catch(() => ({}))
 
   const map = {}
   allIds.forEach(s => { map[s] = { trades: 0, wins: 0, pnlSum: 0, pnlPctSum: 0 } })
@@ -251,6 +278,7 @@ export async function fetchStrategyStats() {
   const shown = since ? allIds.filter(s => !inactive.has(s) || map[s].trades > 0) : allIds
 
   return shown.map(s => {
+    if (coreRows[s]) return coreRows[s]
     const m = map[s]
     const hasTrades = m.trades > 0
     return {
