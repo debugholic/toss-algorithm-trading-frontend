@@ -61,9 +61,9 @@
           <tbody>
             <tr v-for="row in strategyStats" :key="row.strategy">
               <td>{{ strategyLabelMap[row.strategy] ?? row.strategy }}<span :class="['ver-badge', `ver-${strategyVersionMap[row.strategy] ?? 'v1'}`]" style="margin-left:6px">{{ strategyVersionMap[row.strategy] ?? 'v1' }}</span></td>
-              <td>{{ row.trades ?? '-' }}</td>
+              <td>{{ tradesText(row) }}</td>
               <td>{{ row.winRate != null ? row.winRate + '%' : '-' }}</td>
-              <td :class="pnlClass(row.avgPnlPct)">{{ row.avgPnlPct != null ? (row.avgPnlPct > 0 ? '+' : '') + row.avgPnlPct + '%' : '-' }}</td>
+              <td :class="pnlClass(avgValue(row))">{{ avgText(row) }}</td>
               <td :class="pnlClass(row.totalPnl)">{{ row.totalPnl != null ? formatPnl(row.totalPnl) : '-' }}</td>
             </tr>
           </tbody>
@@ -74,13 +74,22 @@
           <div v-for="row in strategyStats" :key="row.strategy" class="perf-chip">
             <span class="chip-name">{{ strategyLabelMap[row.strategy] ?? row.strategy }}<span :class="['ver-badge', `ver-${strategyVersionMap[row.strategy] ?? 'v1'}`]" style="margin-left:6px">{{ strategyVersionMap[row.strategy] ?? 'v1' }}</span></span>
             <span v-if="row.trades" class="chip-stats">
-              <span :class="pnlClass(row.winRate - 50)">승률 {{ row.winRate }}%</span>
+              <span :class="pnlClass(row.winRate - 50)">{{ row.unit === 'month' ? '월 승률' : '승률' }} {{ row.winRate }}%</span>
+              <span class="chip-sep">·</span>
+              <span :class="pnlClass(row.totalPnl)">{{ formatPnl(row.totalPnl) }}원</span>
+            </span>
+            <span v-else-if="row.current" class="chip-stats">
+              <span :class="pnlClass(row.current.pct)">이번 달 {{ fmtPct(row.current.pct) }}</span>
               <span class="chip-sep">·</span>
               <span :class="pnlClass(row.totalPnl)">{{ formatPnl(row.totalPnl) }}원</span>
             </span>
             <span v-else class="chip-no-data">-</span>
           </div>
         </div>
+        <p v-if="strategyStats.some(r => r.unit === 'month')" class="perf-note">
+          지수 ETF는 계속 보유해 청산이 없으므로, 한 달을 '월초에 사서 월말에 판' 거래 1건으로 셉니다.
+          승률·평균은 끝난 달만, 총손익은 이번 달까지 포함합니다 (분배금 제외).
+        </p>
       </div>
 
       <!-- 전략 카드: 게이트·전략·필터 전체 동적 렌더링 (데스크탑 2열 / 모바일 스와이프) -->
@@ -249,6 +258,27 @@ function pnlClass(val) {
   return val > 0 ? 'profit' : val < 0 ? 'loss' : ''
 }
 
+function fmtPct(v) {
+  return v == null ? '-' : (v > 0 ? '+' : '') + v + '%'
+}
+
+// 핵심(지수 ETF) 줄은 달 단위 — 끝난 달 수, 끝난 달이 없으면 '진행 중'
+function tradesText(row) {
+  if (row.unit !== 'month') return row.trades ?? '-'
+  return row.trades ? `${row.trades}개월` : row.current ? '진행 중' : '-'
+}
+
+function avgValue(row) {
+  return row.avgPnlPct ?? row.current?.pct ?? null
+}
+
+// 끝난 달이 없으면 이번 달 수익률을 '(이번 달)' 로 보여 준다
+function avgText(row) {
+  if (row.avgPnlPct != null) return fmtPct(row.avgPnlPct) + (row.unit === 'month' ? ' /월' : '')
+  if (row.unit === 'month' && row.current) return `${fmtPct(row.current.pct)} (이번 달)`
+  return '-'
+}
+
 function formatPnl(val) {
   const sign = val >= 0 ? '+' : ''
   return sign + val.toLocaleString()
@@ -366,6 +396,7 @@ h1 { font-size: 22px; font-weight: 700; margin-bottom: 6px; }
 .chip-stats { display: flex; gap: 6px; align-items: center; }
 .chip-sep { color: #ddd; }
 .chip-no-data { color: #ccc; }
+.perf-note { margin-top: 10px; font-size: 12px; color: #999; line-height: 1.5; }
 .perf-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .perf-table th { text-align: left; color: #888; font-weight: 600; font-size: 12px; padding: 6px 8px; border-bottom: 1px solid #f0f0f0; }
 .perf-table td { padding: 10px 8px; border-bottom: 1px solid #f8f8f8; color: #333; }
