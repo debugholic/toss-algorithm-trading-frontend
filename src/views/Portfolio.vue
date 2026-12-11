@@ -10,6 +10,9 @@
           <span v-if="botVersion"> · 봇 버전 {{ botVersion }}</span>
           <span v-if="liveSince" title="이 날짜 전의 기록(가상 매매)은 화면에서 뺍니다"> · 기록 시작 {{ kstDay(liveSince) }}</span>
         </div>
+        <div v-if="preOpenSnapshot" class="preopen-note">
+          장 시작 전 기록 — 종목 가격·평가손익은 전일 정규장 종가 기준입니다 (애프터마켓 체결가 미반영, 09:00 이후 오늘 시세로 바뀝니다)
+        </div>
       </div>
       <RouterLink to="/report" class="report-btn">주간 리포트</RouterLink>
     </div>
@@ -359,6 +362,12 @@ function isExpanded(code) {
   return expandedRows.value.has(code)
 }
 
+// 08:00~09:00 스냅샷 — 한투 현재가가 아직 오늘 체결 전이라 전일 정규장 종가다 (2026-12-11 이노진 −15% 로 보인 일)
+const preOpenSnapshot = computed(() => {
+  if (!snapshotAt.value) return false
+  const hm = new Date(new Date(snapshotAt.value).getTime() + 9 * 3600 * 1000).toISOString().slice(11, 16)
+  return hm >= '08:00' && hm < '09:00'
+})
 const snapshotAgeMin = computed(() =>
   snapshotAt.value ? Math.floor((now.value - new Date(snapshotAt.value).getTime()) / 60000) : null)
 const botVersion = computed(() => {
@@ -582,6 +591,7 @@ h2 { font-size: 16px; font-weight: 600; margin-bottom: 12px; display: flex; alig
 .gate-reasons-text { margin-top: 8px; font-size: 12px; color: #6b7280; }
 .meta-line { font-size: 12px; color: #888; margin-top: 4px; }
 .stale-text { color: #b45309; font-weight: 600; }
+.preopen-note { margin-top: 6px; display: inline-block; background: #fffbeb; color: #92400e; border: 1px solid #fde68a; border-radius: 8px; padding: 4px 10px; font-size: 12px; line-height: 1.5; }
 .warn-banner { border-radius: 12px; padding: 12px 20px; margin-bottom: 20px; border: 1.5px solid #fde68a; background: #fffbeb; color: #b45309; font-size: 13px; font-weight: 600; }
 .diag-toggle { width: 100%; display: flex; justify-content: space-between; align-items: center; background: none; border: none; padding: 0; cursor: pointer; color: inherit; }
 .diag-toggle h2 { margin-bottom: 0; }
